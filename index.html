@@ -1,0 +1,140 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Huevo de cocina</title>
+<meta name="claude:search" content="Temporizador de cocina minimalista con forma de huevo. Se escribe el tiempo o se gira el huevo, cuenta atrás y suena un timbre al terminar.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;500&display=swap" rel="stylesheet">
+<style>
+/* huevo, tiempo escribible, tres controles de texto */
+:root{--bg:#f7f6f2;--fg:#1c1c1a;--muted:#6d6c66;--line:#cfccc2;--accent:#b97d00}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#151513;--fg:#f1efe8;--muted:#a19f96;--line:#44433d;--accent:#f2b631;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#151513;--fg:#f1efe8;--muted:#a19f96;--line:#44433d;--accent:#f2b631;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:Outfit,system-ui,sans-serif;font-weight:300}
+html,body{height:100%}
+main{box-sizing:border-box;min-height:100%;display:flex;flex-direction:column;justify-content:center;max-width:360px;margin:0 auto;padding-block:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));text-align:center}
+svg{align-self:center;flex:none;width:min(100%,260px,45vh);touch-action:none;cursor:grab;user-select:none}
+.ring svg{animation:ring .12s infinite alternate}
+@keyframes ring{from{transform:rotate(-4deg)}to{transform:rotate(4deg)}}
+@media (prefers-reduced-motion:reduce){.ring svg{animation:none}}
+input{display:block;width:100%;box-sizing:border-box;margin-top:20px;border:0;border-bottom:1px solid transparent;background:none;color:inherit;font:300 4.5rem Outfit,system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center;padding:0}
+input:hover{border-color:var(--line)}
+input:focus{outline:0;border-color:var(--accent)}
+.ring input{color:var(--accent)}
+p{margin:8px 0 0;color:var(--muted);min-height:1.4em}
+.row{display:flex;justify-content:center;gap:28px;margin-top:24px}
+button{font:inherit;font-size:1rem;border:0;background:none;color:var(--muted);padding:8px 0;cursor:pointer}
+#go{color:var(--fg);font-weight:500;border-bottom:2px solid var(--accent)}
+button:focus-visible,svg:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+</style>
+<main id="app">
+<svg id="egg" viewBox="0 0 300 350" tabindex="0" role="slider" aria-label="Minutos" aria-valuemin="0" aria-valuemax="60">
+  <path d="M150 10C225 10 275 125 275 215C275 295 220 340 150 340S25 295 25 215C25 125 75 10 150 10Z" fill="none" stroke="var(--fg)" stroke-width="2"/>
+  <line x1="25" x2="275" y1="215" y2="215" stroke="var(--line)"/>
+  <g id="dial" fill="var(--fg)" stroke="var(--fg)" font-size="14" text-anchor="middle"></g>
+  <circle cx="150" cy="260" r="5" fill="var(--accent)"/>
+</svg>
+<input id="time" value="00:00" inputmode="decimal" autocomplete="off" maxlength="5" aria-label="Tiempo en minutos y segundos">
+<p id="msg" role="status">Escribe el tiempo o gira el huevo</p>
+<div class="row">
+  <button id="go">Empezar</button>
+  <button id="reset">A cero</button>
+  <button id="mute">Tictac sí</button>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const egg=$('egg'),dial=$('dial'),app=$('app'),time=$('time');
+let left=0,end=0,running=false,ringing=false,tick=true,dirty=false,ac,lastSec=-1,ringId;
+
+function audio(){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}}
+function beep(f,d,v){
+  if(!ac)return;
+  const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+  o.type='triangle';o.frequency.value=f;
+  g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);
+  o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d);
+}
+const fmt=sec=>{const t=Math.ceil(sec);return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')};
+// "5" = 5 min; "5:30", "5.30" o "530" = 5 min 30 s
+function parse(txt){
+  txt=txt.trim();
+  let m=txt.match(/^(\d{1,2})[:.,](\d{1,2})$/)||txt.match(/^(\d{1,2})(\d{2})$/);
+  if(m)return +m[2]<60?+m[1]*60+ +m[2]:null;
+  return /^\d{1,2}$/.test(txt)?+txt*60:null;
+}
+function draw(){
+  const min=left/60;let s='';
+  for(let m=0;m<=60;m++){
+    const a=(m-min)*Math.PI/36;
+    if(Math.abs(a)>1.45)continue;
+    const c=Math.cos(a),x=150+122*Math.sin(a);
+    s+=`<line x1="${x}" x2="${x}" y1="215" y2="${m%5?222:229}" stroke-width="${c}"/>`;
+    if(m%5===0)s+=`<text stroke="none" opacity="${c}" x="${x}" y="204">${m}</text>`;
+  }
+  dial.innerHTML=s;
+  if(document.activeElement!==time)time.value=fmt(left);
+  egg.setAttribute('aria-valuenow',Math.round(min));
+}
+function ui(msg){$('go').textContent=ringing?'Parar':running?'Pausar':'Empezar';$('msg').textContent=msg}
+function quiet(){ringing=false;clearInterval(ringId);app.classList.remove('ring')}
+function set(sec){quiet();running=false;left=Math.min(3600,Math.max(0,sec));draw();ui('')}
+function start(){
+  if(!left){ui('Escribe primero un tiempo');return}
+  audio();running=true;end=Date.now()+left*1000;ui('');
+}
+function ring(){
+  running=false;ringing=true;left=0;time.blur();draw();app.classList.add('ring');ui('¡Listo!');
+  let n=0;
+  const bell=()=>{beep(2100,.09,.4);beep(2650,.09,.3);if(++n>160){quiet();ui('Tiempo terminado')}};
+  bell();ringId=setInterval(bell,100);
+}
+setInterval(()=>{
+  if(!running)return;
+  left=Math.max(0,(end-Date.now())/1000);
+  const s=Math.ceil(left);
+  if(s!==lastSec){lastSec=s;if(tick)beep(s%2?1500:1200,.03,.08)}
+  left?draw():ring();
+},200);
+
+function commit(){
+  if(!dirty){time.value=fmt(left);return}
+  dirty=false;
+  const sec=parse(time.value);
+  if(sec===null||sec>3600){time.value=fmt(left);ui('Escribe entre 0 y 60 minutos, por ejemplo 5:30');return}
+  set(sec);time.value=fmt(left);
+}
+time.addEventListener('focus',()=>{audio();setTimeout(()=>time.select())});
+time.addEventListener('input',()=>dirty=true);
+time.addEventListener('blur',()=>{commit();draw()});
+time.addEventListener('keydown',e=>{
+  if(e.key!=='Enter')return;
+  const edited=dirty,ok=!edited||parse(time.value)<=3600&&parse(time.value)!==null;
+  time.blur();
+  if(ok&&!running)start();
+});
+
+let drag=null;
+egg.addEventListener('pointerdown',e=>{time.blur();audio();quiet();egg.setPointerCapture(e.pointerId);drag={x:e.clientX,v:left};running=false});
+egg.addEventListener('pointermove',e=>{
+  if(!drag)return;
+  const before=left;
+  set(Math.round(drag.v/60+(drag.x-e.clientX)/8)*60);
+  if(left!==before)beep(900,.025,.15);
+});
+const release=()=>{if(!drag)return;drag=null;if(left)start()};
+egg.addEventListener('pointerup',release);
+egg.addEventListener('pointercancel',release);
+egg.addEventListener('keydown',e=>{
+  const d={ArrowRight:60,ArrowUp:60,ArrowLeft:-60,ArrowDown:-60}[e.key];
+  if(d){e.preventDefault();set(left+d)}
+});
+$('reset').onclick=()=>set(0);
+$('go').onclick=()=>{
+  if(ringing)set(0);
+  else if(running){left=Math.max(0,(end-Date.now())/1000);running=false;draw();ui('En pausa')}
+  else start();
+};
+$('mute').onclick=e=>{tick=!tick;e.target.textContent='Tictac '+(tick?'sí':'no')};
+draw();
+</script>
+
+</body></html>
